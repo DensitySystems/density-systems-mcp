@@ -1,30 +1,31 @@
 # Architecture
 
-## Layers
+The public connector is one door in front of the hub.
 
-1. **Edge** — OPNsense/VyOS routing, Cloudflare fronting `densitysystems.tech` and `densitylabs.tech`.
-2. **Spine (r7.6)** — 3-node Talos cluster: CNPG (Postgres), Garage (object storage), MCP gateway aggregating services into tools.
-3. **Brain** — Core-C 3090 24GB host running Qwen 3.6 35B Q4_K_M via llama.cpp, exposed on loopback `18081`, proxied at `8081`.
-4. **Hub** — MCP-facing aggregation layer. Currently registers `hub_ping` and `brain_status`.
-5. **Clients** — Any MCP-capable AI agent (Grok, Claude, Cursor, custom).
+1. **Door.** `https://mcp.densitylabs.tech` checks an Account Centre API key, or completes OAuth (PKCE, client id `densify`) and then checks that key once. The human pages on this host do not accept a key.
+2. **Hub.** The MCP server. It serves `hub.ping`, `brain.status`, `chat`, `brain.chat`, `generate`, and `fetch`. `chat` and `brain.chat` are the same call.
+3. **Brain.** The local model behind the hub. Clients do not open the model port. `chat` and code `generate` go to Brain. The reply is stored and returned with an `output_id`.
+4. **Clients.** Grok, Claude, and any MCP client that can complete the OAuth flow above or send `Authorization: Bearer` with an Account Centre API key.
 
-## Data flow (status check)
-
-```
-AI agent → MCP hub_ping → spine health → {ok, version, ts}
-AI agent → MCP brain_status → gateway /brain/health → {model, busy, slots, proxy}
-```
-
-## Data flow (inference — not yet on MCP)
+## Call path
 
 ```
-AI agent → spine local API → POST /v1/chat/completions → brain-gateway (policy, lease, loop guard) → Qwen on core-c
+AI client
+  → https://mcp.densitylabs.tech/mcp
+  → key check
+  → hub
+       ├─ hub.ping
+       ├─ brain.status
+       ├─ chat / brain.chat  → Brain
+       ├─ generate           → Brain for code
+       └─ fetch              → stored output
 ```
 
-The brain-gateway handles prompt policy, slot leasing, tool-call recovery, and loop detection before the request hits the model.
+`GET /outputs/{output_id}` is the same door. It requires the key, then returns the stored bytes.
 
-## Planned
+## Limits
 
-- Register a `brain_ask` / `brain_generate` tool on the MCP hub so agents can prompt the brain directly through the same surface as status.
-- Second parallel slot before workshop/class load.
-- Public key issuance workflow (issues on this repo).
+- `mcp.densitysystems.tech` is the intended name and does not resolve. The live name is `mcp.densitylabs.tech`.
+- One chat runs at a time. A second call while that slot is busy is refused.
+- `generate` accepts `image` and `video`. Those backends are separate from the chat path. If one is down, that call fails and chat still works.
+- The access token from OAuth lasts 7 days. The refresh token lasts 30 days. The Account Centre API key is not the access token.

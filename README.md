@@ -1,84 +1,79 @@
-# Density Systems MCP Connector
+# Density Systems MCP connector
 
-Public documentation for the **Density Systems MCP connector** — the bridge between your AI agent and the Density Systems spine (r7.6): hub liveness, brain status, and the local Qwen inference path.
+Public setup for the Density Systems MCP connector. An AI client points at the hub, presents an Account Centre API key, and can call the hub tools, including Brain.
 
-## What it is
+The working URL is `https://mcp.densitylabs.tech/mcp`. `mcp.densitysystems.tech` does not resolve yet. Use the densitylabs URL.
 
-The connector exposes a small, deliberate MCP surface over the Density Systems homelab spine:
+## Tools
 
-| Tool | Purpose |
+| Tool | What it does |
 |---|---|
-| `hub_ping` | Liveness check — spine version, hub identity, timestamp |
-| `brain_status` | Model, host, busy state, parallel slots, proxy reachability |
+| `hub.ping` | Liveness. Returns ok, the hub name, the time, and the spine. |
+| `brain.status` | Whether Brain answers, and whether the single chat slot is busy. |
+| `chat` | Sends one user message to Brain. The reply includes the text and an `output_id`. |
+| `brain.chat` | Same call as `chat`. |
+| `generate` | `kind` is `code`, `image`, or `video`, plus a prompt. Code runs on Brain. The reply includes an `output_id`. |
+| `fetch` | Reads a stored output by `output_id`. Text includes the stored reply. |
 
-The brain itself (Qwen 3.6 35B Q4 on core-c, served via a local OpenAI-compatible gateway on loopback) is **not** directly exposed through MCP yet. Inference runs through the spine's `/v1/chat/completions` path. The MCP layer currently answers for status and routing health — the mouth, not the full voice.
+`GET /outputs/{output_id}` returns the stored bytes. That path requires the same key as `/mcp`.
 
-## Architecture (high level)
+The human pages on the host (`/`, `/chat`, `/settings`) explain the door. They do not take a key, and they are not a second chat.
 
-```
-Your AI agent  ↔  MCP client  ↔  Density Systems MCP hub (spine r7.6)
-                              ├─ hub_ping
-                              └─ brain_status
-                                    └── core-c : Qwen 3.6 35B (8081 / loopback 18081)
-```
+## Key
 
-- **Spine**: 3-node Talos cluster running CNPG + Garage + MCP gateway.
-- **Brain**: Qwen 3.6 35B Q4_K_M on a Core-C 3090, proxied locally.
-- **Hub**: the MCP-facing layer that aggregates spine services into tools.
+Sign in at [densitysystems.tech](https://densitysystems.tech), open Account Centre, then Connections, and create an API key. Paste the whole key. A stored secret on that page is not the key.
 
-## Setup (for your AI)
+The door checks the key and does not store it. An OAuth connection then keeps its own access token.
 
-### 1. Add the connector to your MCP client
+## Grok and Claude
 
-In your MCP client config (Claude Desktop, Grok, Cursor, etc.), add a server entry pointing at the Density Systems MCP endpoint. Example shape:
+Add a custom connector (remote MCP).
+
+| Field | Value |
+|---|---|
+| Server URL | `https://mcp.densitylabs.tech/mcp` |
+| Client ID | `densify` |
+| Client secret | Leave empty |
+| Authorization endpoint | `https://mcp.densitylabs.tech/authorize` |
+| Token endpoint | `https://mcp.densitylabs.tech/token` |
+| Scope | `mcp` |
+| Token auth method | none (PKCE only) |
+
+The app opens the authorize page. Paste the Account Centre API key there. There is no second factor.
+
+Claude returns to `https://claude.ai/api/mcp/auth_callback`. Grok returns to `https://grok.com/connectors-oauth-exchange-code`.
+
+Clients that read discovery can use `https://mcp.densitylabs.tech/.well-known/oauth-authorization-server`.
+
+## API clients
+
+Cursor, Claude Code, and other clients that send a header can use the API key directly.
 
 ```json
 {
   "mcpServers": {
     "density-systems": {
-      "url": "https://mcp.densitysystems.tech/mcp",
+      "url": "https://mcp.densitylabs.tech/mcp",
       "headers": {
-        "Authorization": "Bearer <YOUR_KEY>"
+        "Authorization": "Bearer <YOUR_ACCOUNT_CENTRE_API_KEY>"
       }
     }
   }
 }
 ```
 
-Exact URL and auth header format are provided with your key — they vary by deployment.
+## Try it
 
-### 2. Verify
+Ask the client to call `hub.ping`, then `chat` with a short message. `hub.ping` returns the hub name and spine `r7.6`. `chat` returns the reply text and an `output_id`. `fetch` reads that id back.
 
-Ask your agent: *"Ping the Density Systems hub and report brain status."* You should get back spine version `r7.6`, hub identity `mcp`, and the brain's idle/reachable state.
-
-### 3. What to expect
-
-- **Green path**: `hub_ping` returns `ok: true` with spine + timestamp. `brain_status` returns model name, host, `busy: false`, slot count, proxy reachability.
-- **Current limit**: no generate/chat/completions tool is registered on the MCP surface yet. Status only. The inference endpoint lives on the spine's local gateway.
-
-## Requesting keys
-
-Access is gated. To request a visitor or operator key:
-
-1. Open an issue on **this repo** titled `key request` with:
-   - Your use case (personal lab, client demo, workshop, etc.)
-   - Which AI client you'll connect through
-   - Whether you need status-only or inference access
-2. Or reach out directly: **Jonathan Wasiatycz** — [jonathan-wasiatycz](https://github.com/jonathan-wasiatycz) on GitHub, or via [densitysystems.tech](https://densitysystems.tech).
-
-Keys are issued per-use-case. Abuse or redistribution revokes access.
-
-## Why public
-
-The connector is the front door to a working local-AI stack. Publishing the setup surface lets other builders wire their agents to a real spine instead of another cloud API — and it forces the docs to stay honest about what the surface actually does versus what it will.
+A missing or rejected key is 401. If the hub path is down, the call is 502.
 
 ## Status
 
-- Spine: **r7.6**
-- Hub: live, MCP identity
-- Brain: Qwen 3.6 35B Q4, idle, 1 parallel slot
-- MCP tools exposed: 2 (hub ping, brain status)
-- Inference via MCP: **not yet registered** — tracked as the next build
+- Door: `https://mcp.densitylabs.tech/mcp`
+- Auth: Account Centre API key, or OAuth with PKCE, client id `densify`, no second factor
+- Tools: `hub.ping`, `brain.status`, `chat`, `brain.chat`, `generate`, `fetch`
+- `mcp.densitysystems.tech`: not in DNS yet
 
 ---
 
