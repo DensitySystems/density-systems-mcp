@@ -32,7 +32,7 @@ Add a custom connector (remote MCP).
 | Field | Value |
 |---|---|
 | Server URL | `https://mcp.densitylabs.tech/mcp` |
-| Client ID | `densify` |
+| Client ID | `densify` when the form asks. Cursor sends the Authentik user's email. An active user is accepted. |
 | Client secret | Leave empty |
 | Authorization endpoint | `https://mcp.densitylabs.tech/authorize` |
 | Token endpoint | `https://mcp.densitylabs.tech/token` |
