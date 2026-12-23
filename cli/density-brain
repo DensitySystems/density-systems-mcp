@@ -4,11 +4,14 @@
 The Account Centre key stays in the user config. This program does not read a
 disk passphrase and does not open the model port.
 """
+import getpass
 import json
 import os
+import re
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -19,6 +22,7 @@ UA = "Mozilla/5.0"
 USAGE = "usage: density-brain ping | density-brain chat FILE | density-brain ask FILE MESSAGE | density-brain edit FILE MESSAGE"
 BEGIN = "<<<FILE>>>"
 END = "<<<END>>>"
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
 def fail(text: str) -> None:
@@ -26,9 +30,10 @@ def fail(text: str) -> None:
     raise SystemExit(1)
 
 
-def load_config() -> tuple[str, str]:
+def read_config() -> tuple[str, str, str]:
     url = os.environ.get("DENSITY_BRAIN_URL", "").strip() or DOOR
     key = os.environ.get("DENSITY_BRAIN_KEY", "").strip()
+    email = os.environ.get("DENSITY_BRAIN_EMAIL", "").strip()
     if CONFIG.is_file():
         mode = stat.S_IMODE(CONFIG.stat().st_mode)
         if mode != 0o600:
@@ -40,13 +45,86 @@ def load_config() -> tuple[str, str]:
             name, value = name.strip(), value.strip()
             if name == "url" and not os.environ.get("DENSITY_BRAIN_URL"):
                 url = value
+            elif name == "email" and not os.environ.get("DENSITY_BRAIN_EMAIL"):
+                email = value
             elif name == "key" and not os.environ.get("DENSITY_BRAIN_KEY"):
                 key = value
     if not url.startswith("https://") or not url.endswith("/mcp"):
         fail("The door URL must be the public /mcp address.")
-    if not key:
-        fail(f"Put the Account Centre key in {CONFIG} as key=... or set DENSITY_BRAIN_KEY.")
+    return url, email, key
+
+
+def user_status(status: int, body: bytes) -> str:
+    text = body.decode("utf-8", "replace")
+    if status == 503 or "user check is down" in text:
+        return "down"
+    if status == 200:
+        return "yes"
+    if "unknown client" in text:
+        return "no"
+    return "no"
+
+
+def check_user(url: str, email: str) -> str:
+    origin = url[: -len("/mcp")]
+    query = urllib.parse.urlencode({
+        "response_type": "code",
+        "client_id": email,
+        "redirect_uri": "https://grok.com/connectors-oauth-exchange-code",
+        "code_challenge": "A" * 43,
+        "code_challenge_method": "S256",
+        "state": "setup",
+        "scope": "mcp",
+        "resource": origin + "/mcp",
+    })
+    req = urllib.request.Request(
+        origin + "/authorize?" + query,
+        headers={"User-Agent": UA},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return user_status(resp.status, resp.read())
+    except urllib.error.HTTPError as exc:
+        return user_status(exc.code, exc.read())
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return "down"
+
+
+def save_config(url: str, email: str, key: str) -> None:
+    CONFIG.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    CONFIG.write_text(f"url={url}\nemail={email}\nkey={key}\n", encoding="utf-8")
+    os.chmod(CONFIG, 0o600)
+
+
+def handshake(url: str, email: str, key: str) -> None:
+    if not EMAIL_RE.fullmatch(email):
+        fail("That email was not accepted.")
+    state = check_user(url, email)
+    if state == "down":
+        fail("The user check is down.")
+    if state != "yes":
+        fail("That user is not active.")
+    call(url, key, "hub.ping", {}, 20)
+    save_config(url, email, key)
+    print("Handshake complete.")
+
+
+def first_run(url: str) -> tuple[str, str]:
+    if not sys.stdin.isatty():
+        fail(f"Put email= and key= in {CONFIG}, mode 0600.")
+    email = input("Email: ").strip()
+    key = getpass.getpass("API key: ").strip()
+    handshake(url, email, key)
     return url, key
+
+
+def load_config() -> tuple[str, str]:
+    url, email, key = read_config()
+    if email and key:
+        return url, key
+    if key and not email and not sys.stdin.isatty():
+        fail(f"Put email= in {CONFIG}.")
+    return first_run(url)
 
 
 def call(url: str, key: str, name: str, arguments: dict, timeout: int) -> dict:
