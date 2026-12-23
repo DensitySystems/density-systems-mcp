@@ -66,21 +66,33 @@ Cursor, Claude Code, and other clients that send a header can use the API key di
 
 ## CLI
 
-Copy `cli/density-brain` onto your PATH. Config is `~/.config/density-brain/config`, mode `0600`:
+Copy `cli/density-brain` and `cli/density-files` onto your PATH.
+
+Brain config is `~/.config/density-brain/config`, mode `0600`:
 
 ```
 url=https://mcp.densitylabs.tech/mcp
 key=
 ```
 
-Paste the Account Centre key on the `key=` line. Then:
+Paste the Account Centre key on the `key=` line. Any other mode is refused.
 
 ```
 density-brain ping
 density-brain chat notes.txt
+density-brain ask notes.txt "Summarize this"
 ```
 
-`chat` writes `notes.txt.reply` beside the file. Run it from a directory on the volume you have already opened. The CLI does not unlock a disk.
+`chat` and `ask` write `notes.txt.reply`. They do not change `notes.txt`. Run them from a directory on the volume you have already opened.
+
+Files config is `~/.config/density-brain/files`, mode `0600`, with `token=` and `library=`. The host stays `https://files.densitylabs.tech`.
+
+```
+density-files check /path/to/open/volume
+density-files pull /path/to/open/volume
+```
+
+`check` prints `open` only when that path is a mount. `pull` copies that one library onto it through the library API. It does not unlock a disk and it does not make a public share link.
 
 ## Try it
 

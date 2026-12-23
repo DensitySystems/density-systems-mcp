@@ -6,6 +6,7 @@ disk passphrase and does not open the model port.
 """
 import json
 import os
+import stat
 import sys
 import urllib.error
 import urllib.request
@@ -15,6 +16,7 @@ DOOR = "https://mcp.densitylabs.tech/mcp"
 CONFIG = Path.home() / ".config" / "density-brain" / "config"
 MAX_PROMPT = 8000
 UA = "Mozilla/5.0"
+USAGE = "usage: density-brain ping | density-brain chat FILE | density-brain ask FILE MESSAGE"
 
 
 def fail(text: str) -> None:
@@ -26,6 +28,9 @@ def load_config() -> tuple[str, str]:
     url = os.environ.get("DENSITY_BRAIN_URL", "").strip() or DOOR
     key = os.environ.get("DENSITY_BRAIN_KEY", "").strip()
     if CONFIG.is_file():
+        mode = stat.S_IMODE(CONFIG.stat().st_mode)
+        if mode != 0o600:
+            fail("The config file is too open.")
         for line in CONFIG.read_text(encoding="utf-8").splitlines():
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -121,10 +126,26 @@ def chat(url: str, key: str, path: Path) -> None:
     print(dest)
 
 
+def ask(url: str, key: str, path: Path, instruction: str) -> None:
+    if not path.is_file():
+        fail(f"No file {path}.")
+    text = path.read_text(encoding="utf-8")
+    prompt = instruction + "\n\n" + text
+    if not prompt.strip():
+        fail("That file is empty.")
+    if len(prompt) > MAX_PROMPT:
+        fail(f"That prompt is longer than {MAX_PROMPT} characters.")
+    message = call(url, key, "chat", {"prompt": prompt}, 150)
+    reply = result_text(message)
+    dest = path.with_name(path.name + ".reply")
+    dest.write_text(reply, encoding="utf-8")
+    print(dest)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
-        print("usage: density-brain ping | density-brain chat FILE")
+        print(USAGE)
         raise SystemExit(0 if args else 1)
     url, key = load_config()
     if args[0] == "ping" and len(args) == 1:
@@ -133,7 +154,10 @@ def main() -> None:
     if args[0] == "chat" and len(args) == 2:
         chat(url, key, Path(args[1]))
         return
-    fail("usage: density-brain ping | density-brain chat FILE")
+    if args[0] == "ask" and len(args) == 3:
+        ask(url, key, Path(args[1]), args[2])
+        return
+    fail(USAGE)
 
 
 if __name__ == "__main__":

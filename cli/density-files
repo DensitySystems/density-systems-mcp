@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Pull a Seafile library onto a volume that is already open.
+
+This program does not unlock LUKS, does not read a passphrase, and does not
+create a public share link. WebDAV on the files host is not used.
+"""
+import json
+import os
+import stat
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOST = "https://files.densitylabs.tech"
+NOT_OPEN = "That path is not an open volume."
+TOO_OPEN = "The config file is too open."
+NO_TOKEN = "Put the files token in the config."
+NO_LIBRARY = "Name the library in the config."
+MAX_FILES = 200
+MAX_BYTES = 20_000_000
+UA = "Mozilla/5.0"
+
+
+def fail(text: str) -> None:
+    print(text, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def config_path() -> Path:
+    return Path.home() / ".config" / "density-brain" / "files"
+
+
+def require_volume(dest: str | Path) -> Path:
+    path = Path(dest)
+    if not path.exists() or not os.path.ismount(path):
+        fail(NOT_OPEN)
+    return path
+
+
+def safe_name(name: str) -> Path:
+    rel = Path(name)
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts:
+        fail("That file name is not allowed.")
+    return rel
+
+
+def plan_pull(dest, names):
+    root = require_volume(dest)
+    return [root / safe_name(name) for name in names]
+
+
+def parse_pairs(text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        found[name.strip()] = value.strip()
+    return found
+
+
+def load_config() -> tuple[str, str, str]:
+    base = HOST
+    token = ""
+    library = ""
+    path = config_path()
+    if path.is_file():
+        if stat.S_IMODE(path.stat().st_mode) != 0o600:
+            fail(TOO_OPEN)
+        parsed = parse_pairs(path.read_text(encoding="utf-8"))
+        if parsed.get("base"):
+            base = parsed["base"]
+        token = parsed.get("token", "")
+        library = parsed.get("library", "")
+    if os.environ.get("DENSITY_FILES_BASE", "").strip():
+        base = os.environ["DENSITY_FILES_BASE"].strip()
+    if "DENSITY_FILES_TOKEN" in os.environ:
+        token = os.environ["DENSITY_FILES_TOKEN"].strip()
+    if os.environ.get("DENSITY_FILES_LIBRARY", "").strip():
+        library = os.environ["DENSITY_FILES_LIBRARY"].strip()
+    if base.rstrip("/") != HOST:
+        fail("The files host must be files.densitylabs.tech.")
+    if not token:
+        fail(NO_TOKEN)
+    if not library:
+        fail(NO_LIBRARY)
+    return HOST, token, library
+
+
+def api_json(url: str, token: str, timeout: int = 30):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": "Token " + token,
+            "Accept": "application/json",
+            "User-Agent": UA,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            fail("The files token was not accepted.")
+        fail(f"The files host returned {exc.code}.")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        fail("The files host did not answer.")
+    if len(raw) > MAX_BYTES:
+        fail("That library is too large for this pull.")
+    try:
+        return json.loads(raw.decode())
+    except (UnicodeError, json.JSONDecodeError):
+        fail("The files host returned a response the pull could not read.")
+
+
+def find_repo(token: str, library: str) -> str:
+    repos = api_json(HOST + "/api2/repos/", token)
+    if not isinstance(repos, list):
+        fail("The files host returned a response the pull could not read.")
+    matches = [repo for repo in repos if isinstance(repo, dict) and repo.get("name") == library]
+    if len(matches) != 1:
+        fail("That library was not found.")
+    repo = matches[0]
+    if repo.get("encrypted"):
+        fail("That library is encrypted. Open it on your machine.")
+    repo_id = repo.get("id")
+    if not isinstance(repo_id, str) or not repo_id:
+        fail("That library was not found.")
+    return repo_id
+
+
+def list_dir(token: str, repo_id: str, directory: str) -> list:
+    query = urllib.parse.urlencode({"p": directory})
+    payload = api_json(f"{HOST}/api2/repos/{repo_id}/dir/?{query}", token)
+    if not isinstance(payload, list):
+        fail("The files host returned a response the pull could not read.")
+    return payload
+
+
+def file_bytes(token: str, repo_id: str, sea_path: str) -> bytes:
+    query = urllib.parse.urlencode({"p": sea_path, "reuse": "1"})
+    link = api_json(f"{HOST}/api2/repos/{repo_id}/file/?{query}", token)
+    if not isinstance(link, str) or not link.startswith(HOST + "/"):
+        fail("The file link was not on the files host.")
+    req = urllib.request.Request(link, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read(MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        fail(f"The files host returned {exc.code}.")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        fail("The files host did not answer.")
+    if len(raw) > MAX_BYTES:
+        fail("That library is too large for this pull.")
+    return raw
+
+
+def collect(token: str, repo_id: str, directory: str, found: list[str]) -> None:
+    for entry in list_dir(token, repo_id, directory):
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        kind = entry.get("type")
+        if not isinstance(name, str) or not name:
+            continue
+        sea_path = directory.rstrip("/") + "/" + name
+        if kind == "dir":
+            collect(token, repo_id, sea_path, found)
+        elif kind == "file":
+            found.append(sea_path)
+            if len(found) > MAX_FILES:
+                fail("That library is too large for this pull.")
+
+
+def write_file(root: Path, sea_path: str, body: bytes) -> None:
+    rel = safe_name(sea_path.lstrip("/"))
+    target = root.joinpath(rel)
+    if not target.resolve().is_relative_to(root.resolve()):
+        fail("That file name is not allowed.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(body)
+
+
+def check(dest: str) -> None:
+    require_volume(dest)
+    print("open")
+
+
+def pull(dest: str) -> None:
+    root = require_volume(dest)
+    _base, token, library = load_config()
+    repo_id = find_repo(token, library)
+    names: list[str] = []
+    collect(token, repo_id, "/", names)
+    for sea_path in names:
+        write_file(root, sea_path, file_bytes(token, repo_id, sea_path))
+    print(f"{len(names)} files")
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    usage = "usage: density-files check DEST | density-files pull DEST"
+    if not args or args[0] in ("-h", "--help"):
+        print(usage)
+        raise SystemExit(0 if args else 1)
+    if len(args) == 2 and args[0] == "check":
+        check(args[1])
+        return
+    if len(args) == 2 and args[0] == "pull":
+        pull(args[1])
+        return
+    fail(usage)
+
+
+if __name__ == "__main__":
+    main()
