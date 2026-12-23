@@ -80,6 +80,7 @@ Paste the Account Centre key on the `key=` line. Any other mode is refused.
 ```
 density-brain ping
 density-brain chat notes.txt
+density-brain edit notes.txt "Say what to change"
 density-brain ask notes.txt "Summarize this"
 ```
 

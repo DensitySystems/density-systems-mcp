@@ -16,7 +16,9 @@ DOOR = "https://mcp.densitylabs.tech/mcp"
 CONFIG = Path.home() / ".config" / "density-brain" / "config"
 MAX_PROMPT = 8000
 UA = "Mozilla/5.0"
-USAGE = "usage: density-brain ping | density-brain chat FILE | density-brain ask FILE MESSAGE"
+USAGE = "usage: density-brain ping | density-brain chat FILE | density-brain ask FILE MESSAGE | density-brain edit FILE MESSAGE"
+BEGIN = "<<<FILE>>>"
+END = "<<<END>>>"
 
 
 def fail(text: str) -> None:
@@ -126,6 +128,44 @@ def chat(url: str, key: str, path: Path) -> None:
     print(dest)
 
 
+def extract_replacement(reply: str) -> str | None:
+    start = reply.find(BEGIN)
+    if start < 0:
+        return None
+    stop = reply.find(END, start + len(BEGIN))
+    if stop < 0:
+        return None
+    body = reply[start + len(BEGIN):stop]
+    if body.startswith("\n"):
+        body = body[1:]
+    return body
+
+
+def write_edit(path: Path, reply: str) -> None:
+    body = extract_replacement(reply)
+    if body is None or body.strip() == "":
+        fail("The reply had no file. The original was left as it is.")
+    backup = path.with_name(path.name + ".bak")
+    backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    path.write_text(body, encoding="utf-8")
+    print(path)
+
+
+def edit(url: str, key: str, path: Path, instruction: str) -> None:
+    if not path.is_file():
+        fail(f"No file {path}.")
+    text = path.read_text(encoding="utf-8")
+    prompt = (
+        "Instruction: " + instruction + "\n\n"
+        "Return the complete replacement file between <<<FILE>>> and <<<END>>>. "
+        "Do not write anything else.\n\n" + text
+    )
+    if len(prompt) > MAX_PROMPT:
+        fail(f"That prompt is longer than {MAX_PROMPT} characters.")
+    message = call(url, key, "chat", {"prompt": prompt}, 150)
+    write_edit(path, result_text(message))
+
+
 def ask(url: str, key: str, path: Path, instruction: str) -> None:
     if not path.is_file():
         fail(f"No file {path}.")
@@ -156,6 +196,9 @@ def main() -> None:
         return
     if args[0] == "ask" and len(args) == 3:
         ask(url, key, Path(args[1]), args[2])
+        return
+    if args[0] == "edit" and len(args) == 3:
+        edit(url, key, Path(args[1]), args[2])
         return
     fail(USAGE)
 
