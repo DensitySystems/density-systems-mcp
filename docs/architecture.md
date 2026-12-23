@@ -2,9 +2,9 @@
 
 The public connector is one door in front of the hub.
 
-1. **Door.** `https://mcp.densitylabs.tech` checks an Account Centre API key, or completes OAuth (PKCE) and then checks that key once. The client id is `densify`, or the email of an active Authentik user. The human pages on this host do not accept a key.
+1. **Door.** `https://mcp.densitylabs.tech` checks the username, then the hash of an accepted Account Centre API key. The username is `densify`, or the email of an active Authentik user. OAuth (PKCE) checks that key once. The human pages on this host do not accept a key.
 2. **Hub.** The MCP server. It serves `hub.ping`, `brain.status`, `chat`, `brain.chat`, `generate`, and `fetch`. `chat` and `brain.chat` are the same call.
-3. **Brain.** The local model behind the hub. Clients do not open the model port. `chat` and code `generate` go to Brain. The reply is stored and returned with an `output_id`.
+3. **Brain.** Qwen, behind the hub. Clients do not open the model port. `chat` and code `generate` go to Brain. A short `chat` returned text on 2026-12-22. The reply is stored and returned with an `output_id`.
 4. **Clients.** Grok, Claude, and any MCP client that can complete the OAuth flow above or send `Authorization: Bearer` with an Account Centre API key.
 
 ## Call path

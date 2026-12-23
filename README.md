@@ -4,6 +4,8 @@ Public setup for the Density Systems MCP connector. An AI client points at the h
 
 The working URL is `https://mcp.densitylabs.tech/mcp`. `mcp.densitysystems.tech` does not resolve yet. Use the densitylabs URL.
 
+The connector checks the username. `densify`, or the email of an active Authentik user, is accepted. The user pastes an accepted Account Centre API key. The door accepts that key's hash. `chat` then talks to Brain. Qwen is up. A short chat returned text on 2026-12-22.
+
 ## Tools
 
 | Tool | What it does |
@@ -32,7 +34,7 @@ Add a custom connector (remote MCP).
 | Field | Value |
 |---|---|
 | Server URL | `https://mcp.densitylabs.tech/mcp` |
-| Client ID | `densify` when the form asks. Cursor sends the Authentik user's email. An active user is accepted. |
+| Client ID | `densify`, or the email of an active Authentik user |
 | Client secret | Leave empty |
 | Authorization endpoint | `https://mcp.densitylabs.tech/authorize` |
 | Token endpoint | `https://mcp.densitylabs.tech/token` |
@@ -73,6 +75,7 @@ A missing or rejected key is 401. If the hub path is down, the call is 502.
 - Door: `https://mcp.densitylabs.tech/mcp`
 - Auth: Account Centre API key, or OAuth with PKCE, client id `densify`, no second factor
 - Tools: `hub.ping`, `brain.status`, `chat`, `brain.chat`, `generate`, `fetch`
+- Brain: Qwen is answering `chat`
 - `mcp.densitysystems.tech`: not in DNS yet
 
 ---
