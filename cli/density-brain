@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Call Brain through the public door. Write the reply next to a local file.
+
+The Account Centre key stays in the user config. This program does not read a
+disk passphrase and does not open the model port.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DOOR = "https://mcp.densitylabs.tech/mcp"
+CONFIG = Path.home() / ".config" / "density-brain" / "config"
+MAX_PROMPT = 8000
+UA = "Mozilla/5.0"
+
+
+def fail(text: str) -> None:
+    print(text, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def load_config() -> tuple[str, str]:
+    url = os.environ.get("DENSITY_BRAIN_URL", "").strip() or DOOR
+    key = os.environ.get("DENSITY_BRAIN_KEY", "").strip()
+    if CONFIG.is_file():
+        for line in CONFIG.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            name, value = line.split("=", 1)
+            name, value = name.strip(), value.strip()
+            if name == "url" and not os.environ.get("DENSITY_BRAIN_URL"):
+                url = value
+            elif name == "key" and not os.environ.get("DENSITY_BRAIN_KEY"):
+                key = value
+    if not url.startswith("https://") or not url.endswith("/mcp"):
+        fail("The door URL must be the public /mcp address.")
+    if not key:
+        fail(f"Put the Account Centre key in {CONFIG} as key=... or set DENSITY_BRAIN_KEY.")
+    return url, key
+
+
+def call(url: str, key: str, name: str, arguments: dict, timeout: int) -> dict:
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }).encode()
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": UA,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            fail("The key was not accepted.")
+        if exc.code == 502:
+            fail("The hub path is down.")
+        if exc.code == 503:
+            fail("The key check is down.")
+        fail(f"The door returned {exc.code}.")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        fail("The door did not answer.")
+
+
+def result_text(message: dict) -> str:
+    result = message.get("result")
+    if not isinstance(result, dict):
+        fail("Brain returned a response the CLI could not read.")
+    content = result.get("content") or []
+    raw = content[0].get("text") if content and isinstance(content[0], dict) else ""
+    if result.get("isError"):
+        fail(raw or "Brain refused the call.")
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict) and isinstance(structured.get("text"), str):
+        return structured["text"]
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+        return payload["text"]
+    return raw
+
+
+def ping(url: str, key: str) -> None:
+    message = call(url, key, "hub.ping", {}, 20)
+    text = result_text(message)
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = {}
+    spine = payload.get("spine", "") if isinstance(payload, dict) else ""
+    print("ok" + (f" {spine}" if spine else ""))
+
+
+def chat(url: str, key: str, path: Path) -> None:
+    if not path.is_file():
+        fail(f"No file {path}.")
+    prompt = path.read_text(encoding="utf-8")
+    if not prompt.strip():
+        fail("That file is empty.")
+    if len(prompt) > MAX_PROMPT:
+        fail(f"That file is longer than {MAX_PROMPT} characters.")
+    message = call(url, key, "chat", {"prompt": prompt}, 150)
+    reply = result_text(message)
+    dest = path.with_name(path.name + ".reply")
+    dest.write_text(reply, encoding="utf-8")
+    print(dest)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("usage: density-brain ping | density-brain chat FILE")
+        raise SystemExit(0 if args else 1)
+    url, key = load_config()
+    if args[0] == "ping" and len(args) == 1:
+        ping(url, key)
+        return
+    if args[0] == "chat" and len(args) == 2:
+        chat(url, key, Path(args[1]))
+        return
+    fail("usage: density-brain ping | density-brain chat FILE")
+
+
+if __name__ == "__main__":
+    main()

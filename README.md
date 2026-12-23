@@ -64,6 +64,24 @@ Cursor, Claude Code, and other clients that send a header can use the API key di
 }
 ```
 
+## CLI
+
+Copy `cli/density-brain` onto your PATH. Config is `~/.config/density-brain/config`, mode `0600`:
+
+```
+url=https://mcp.densitylabs.tech/mcp
+key=
+```
+
+Paste the Account Centre key on the `key=` line. Then:
+
+```
+density-brain ping
+density-brain chat notes.txt
+```
+
+`chat` writes `notes.txt.reply` beside the file. Run it from a directory on the volume you have already opened. The CLI does not unlock a disk.
+
 ## Try it
 
 Ask the client to call `hub.ping`, then `chat` with a short message. `hub.ping` returns the hub name and spine `r7.6`. `chat` returns the reply text and an `output_id`. `fetch` reads that id back.
